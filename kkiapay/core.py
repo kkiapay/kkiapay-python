@@ -1,6 +1,14 @@
 import json
-import requests
 from collections import namedtuple
+
+import requests
+
+from .exceptions import KkiapayException
+
+
+def _to_transaction(d):
+    # rename=True: "state" holds data chosen by the integrator, its keys may not be valid names.
+    return namedtuple("KkiapayTransaction", d.keys(), rename=True)(*d.values())
 
 
 class Kkiapay:
@@ -8,9 +16,10 @@ class Kkiapay:
     BASE_URL = "https://api.kkiapay.me"
     SANDBOX_URL = "https://api-sandbox.kkiapay.me"
 
-    def __init__(self, public_key, private_key, secret, sandbox=False):
+    def __init__(self, public_key, private_key, secret, sandbox=False, timeout=30):
         self.secret = secret
         self.sandbox = sandbox
+        self.timeout = timeout
         self.public_key = public_key
         self.private_key = private_key
         self.headers = {
@@ -25,21 +34,31 @@ class Kkiapay:
         self.payout_url = self.url + "/merchant/payouts/schedule"
 
     def verify_transaction(self, transaction_id):
-        payload = {"transactionId": transaction_id}
-        r = requests.post(self.transaction_url, data=payload, headers=self.headers)
+        """Return the transaction, or raise KkiapayException if its status is unknown.
 
-        return json.loads(
-            r.text,
-            object_hook=lambda d: namedtuple("KkiapayTransaction", d.keys())(
-                *d.values()
-            ),
-        )
+        Before delivering, check status == "SUCCESS", the amount, that the transaction
+        belongs to your order, and that it has not already been used.
+        """
+        r = self._post(self.transaction_url, data={"transactionId": transaction_id})
+        if r.status_code >= 500:
+            raise KkiapayException("kkiapay API error (HTTP %s)" % r.status_code)
+        try:
+            return json.loads(r.text, object_hook=_to_transaction)
+        except ValueError as e:
+            raise KkiapayException(
+                "Unexpected kkiapay response (HTTP %s)" % r.status_code
+            ) from e
 
     def refund_transaction(self, transaction_id):
-        payload = {"transactionId": transaction_id}
-        r = requests.post(self.revert_url, data=payload, headers=self.headers)
-        return r.text
+        return self._post(self.revert_url, data={"transactionId": transaction_id}).text
 
     def setup_payout(self, options):
-        r = requests.post(self.payout_url, data=options, headers=self.headers)
-        return r.text
+        return self._post(self.payout_url, json=options).text
+
+    def _post(self, url, **kwargs):
+        try:
+            return requests.post(
+                url, headers=self.headers, timeout=self.timeout, **kwargs
+            )
+        except requests.RequestException as e:
+            raise KkiapayException("kkiapay API unreachable: %s" % e) from e
