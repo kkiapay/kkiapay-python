@@ -70,3 +70,14 @@ Check our [contribution guide](CONTRIBUTING.md).
 ## License
 
 `kkiapay-python` is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+
+## Before you deliver an order
+
+Always verify the transaction from your server, never from the browser or the app, and check that:
+
+1. `status` is `SUCCESS`;
+2. `amount` covers the amount of the order;
+3. `state` (the `data` given to the widget) refers to this very order;
+4. the `transactionId` has never been used for another order.
+
+If the API cannot be reached, the outcome is unknown: keep the order pending and try again later.
